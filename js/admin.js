@@ -44,17 +44,31 @@
   const showPre = () => { const el = $("#pre"); if (el) el.style.display = preReq ? "" : "none"; };
   const lab = (s) => s.l || s.n;
   const img = (n) => IMGS[n] ? `img/santos/${String(n).padStart(3, "0")}.${IMGS[n]}?v=${IMG_V}` : "icons/icon-192.png";
+  const norm = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  function findCards(query) {
+    const term = norm(query.trim()).replace(/\s+/g, " ");
+    if (!term) return [];
+    if (/^\d+$/.test(term)) {
+      const card = BY_N.get(Number(term));
+      return card ? [card] : [];
+    }
+    const special = SANTOS.find((s) => s.l && norm(s.l) === term);
+    if (special) return [special];
+    return SANTOS.filter((s) => norm(s.name).includes(term) || norm(s.short).includes(term));
+  }
   let q = "";
   function render() {
-    const norm = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-    const list = SANTOS.filter((s) => !q || String(s.n) === q || (s.l && s.l.toLowerCase() === q.toLowerCase()) || norm(s.name + " " + s.short).includes(norm(q)));
+    const list = q ? findCards(q) : SANTOS;
     $("#grid").innerHTML = list.map((s) => `<div class="adm-c ${s.e ? "esp" : ""}" data-n="${s.n}"><img loading="lazy" src="${img(s.n)}" alt=""><b>${esc(lab(s))}</b><span>${esc(s.short)}</span></div>`).join("") || `<p class="sub">Nada con esa búsqueda.</p>`;
   }
   let log = []; try { log = JSON.parse(localStorage.getItem(LOG) || "[]"); } catch {}
   $("#adm").innerHTML = `<div class="panel" id="evPanel"><h3>⛪ Código de la parroquia</h3>
       <p>Un código QR para enseñar en Misa, catequesis o una actividad. Vale <b>solo el día que elijas</b> y <b>una vez por móvil</b>; lo puede escanear todo el que esté.</p>
       <label class="fld"><span>Premio</span><select class="inp" id="evRw"><option value="S">Un sobre</option><option value="P">Un sobre premium</option><option value="C">Un cromo concreto</option><option value="N">Solo recuperar una ventana de Adviento</option></select></label>
-      <label class="fld" id="evCWrap" style="display:none"><span>Número o letra del cromo</span><input class="inp" id="evC" placeholder="Ej.: 90 o A" autocomplete="off"></label>
+      <div id="evCWrap" hidden>
+        <label class="fld"><span>Buscar cromo por nombre, número o letra</span><input class="inp" id="evC" type="search" placeholder="Ej.: José, 90 o A" autocomplete="off"></label>
+        <label class="fld"><span>Cromo para regalar</span><select class="inp" id="evCard" disabled><option value="">Escribe para buscar</option></select></label>
+      </div>
       <label class="fld"><span>Día en que vale</span><input class="inp" type="date" id="evDate"></label>
       <label class="fld" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="evRec"> <span style="margin:0">También permite recuperar una ventana perdida del Calendario de Adviento</span></label>
       <button class="btn btn-primary btn-block" id="evMake">Crear código</button>
@@ -76,7 +90,19 @@
   const rwText = (rw, rec) => (rw === "S" ? "Un sobre" : rw === "P" ? "Un sobre premium" : rw === "N" ? "Recuperar una ventana" : `Cromo ${esc(lab(BY_N.get(+rw.slice(1)) || { n: rw.slice(1) }))}: ${esc((BY_N.get(+rw.slice(1)) || {}).short || "")}`) + (rec && rw !== "N" ? " + recuperar ventana" : "");
   const advNow = () => { const d = new Date(); return (d.getMonth() === 10 && d.getDate() >= 22) || d.getMonth() === 11; };
   $("#evDate").value = todayISO(); $("#evRec").checked = advNow();
-  $("#evRw").addEventListener("change", () => { $("#evCWrap").style.display = $("#evRw").value === "C" ? "" : "none"; if ($("#evRw").value === "N") $("#evRec").checked = true; });
+  $("#evRw").addEventListener("change", () => { $("#evCWrap").hidden = $("#evRw").value !== "C"; if ($("#evRw").value === "N") $("#evRec").checked = true; });
+  $("#evC").addEventListener("input", (e) => {
+    const query = e.target.value.trim();
+    const matches = findCards(query);
+    const select = $("#evCard");
+    const prompt = !query ? "Escribe para buscar" : matches.length ? "Elige un cromo" : "No hay coincidencias";
+    select.replaceChildren(new Option(prompt, ""));
+    for (const card of matches) {
+      select.add(new Option(`${lab(card)} · ${card.name}`, String(card.n)));
+    }
+    select.disabled = !matches.length;
+    if (matches.length === 1) select.value = String(matches[0].n);
+  });
   function renderEv() {
     const t = todayISO(), list = evs.filter((x) => x.day >= t).slice(-8).reverse();
     $("#evList").innerHTML = list.length ? `<p class="note" style="margin-top:14px"><b>Códigos ya creados</b> (enseña el mismo durante todo el día):</p>` + list.map((x, i) => `<div class="fam-row" style="margin-top:6px"><span>${+x.day.slice(8)} ${MES[+x.day.slice(5, 7) - 1]} · ${rwText(x.rw, x.rec)}</span><button class="btn btn-ghost btn-small" data-ev="${evs.indexOf(x)}">Enseñar</button></div>`).join("") : "";
@@ -94,8 +120,9 @@
     if (!e.target.closest("#evMake")) return;
     let rw = $("#evRw").value;
     if (rw === "C") {
-      const v = $("#evC").value.trim(); const s = SANTOS.find((x) => String(x.n) === v || (x.l && x.l.toLowerCase() === v.toLowerCase()));
-      if (!s) return toast("No encuentro ese cromo"); rw = "C" + s.n;
+      const s = BY_N.get(Number($("#evCard").value));
+      if (!s) return toast("Busca y elige un cromo de la lista");
+      rw = "C" + s.n;
     }
     const day = $("#evDate").value; if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return toast("Elige el día");
     const rec = $("#evRec").checked;
